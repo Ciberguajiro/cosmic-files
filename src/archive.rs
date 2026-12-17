@@ -35,7 +35,10 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     ".tar.gz",
     ".tar.lzma",
     ".tar.xz",
+    ".tbz2",
+    ".tbz",
     ".tgz",
+    ".txz",
     ".tar",
     ".zip",
 ];

@@ -398,6 +398,8 @@ pub enum Operation {
         paths: Box<[PathBuf]>,
         to: PathBuf,
         password: Option<String>,
+        /// Open the first extracted directory in a new tab when finished.
+        open: bool,
     },
     /// Move items
     Move {
@@ -532,6 +534,7 @@ impl Operation {
                 paths,
                 to,
                 password: _,
+                open: _,
             } => fl!(
                 "extracting",
                 items = paths.len(),
@@ -601,6 +604,7 @@ impl Operation {
                 paths,
                 to,
                 password: _,
+                open: _,
             } => fl!(
                 "extracted",
                 items = paths.len(),
@@ -965,6 +969,7 @@ impl Operation {
                 paths,
                 to,
                 password,
+                open: _,
             } => {
                 let controller_clone = controller.clone();
                 compio::runtime::spawn(async move {
@@ -1492,6 +1497,7 @@ mod tests {
             paths: Box::new([archive_path]),
             to: fs.path().to_path_buf(),
             password: None,
+            open: false,
         }
         .perform(&sync::Mutex::new(tx).into(), Controller::default())
         .await?;
@@ -1503,6 +1509,49 @@ mod tests {
         assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
         assert_eq!(fs::read_link(&link)?, Path::new("a/FileA"));
         assert_eq!(fs::read_to_string(&link)?, "a");
+
+        Ok(())
+    }
+
+    #[test]
+    fn directory_name_strips_archive_extensions() {
+        assert_eq!(super::get_directory_name("archive.tar.gz"), "archive");
+        assert_eq!(super::get_directory_name("archive.tbz2"), "archive");
+        assert_eq!(super::get_directory_name("archive.txz"), "archive");
+        assert_eq!(super::get_directory_name("plain"), "plain");
+    }
+
+    #[test(compio::test)]
+    async fn extract_tar_gz() -> Result<(), Box<dyn std::error::Error>> {
+        let fs = tempdir()?;
+        let archive_path = fs.path().join("archive.tar.gz");
+        let extract_dir = fs.path().join("archive");
+
+        {
+            let file = File::create(&archive_path)?;
+            let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut archive = tar::Builder::new(encoder);
+            let mut header = tar::Header::new_gnu();
+            let data = b"hello";
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive.append_data(&mut header, "inside.txt", &data[..])?;
+            archive.into_inner()?.finish()?;
+        }
+
+        let (tx, _rx) = mpsc::channel(1);
+        let selection = Operation::Extract {
+            paths: Box::new([archive_path]),
+            to: fs.path().to_path_buf(),
+            password: None,
+            open: false,
+        }
+        .perform(&sync::Mutex::new(tx).into(), Controller::default())
+        .await?;
+
+        assert_eq!(selection.selected, vec![extract_dir.clone()]);
+        assert_eq!(fs::read_to_string(extract_dir.join("inside.txt"))?, "hello");
 
         Ok(())
     }

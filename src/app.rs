@@ -810,8 +810,24 @@ impl App {
         }
 
         if all_archives {
-            // Use extract to dialog if all selected paths are supported archives
-            return self.extract_to(paths);
+            // Extract next to the archive and open the extracted directory.
+            let archived: Vec<PathBuf> = paths
+                .iter()
+                .map(|path| path.as_ref().to_path_buf())
+                .collect();
+            if let Some(destination) = archived
+                .first()
+                .and_then(|first| first.parent())
+                .map(Path::to_path_buf)
+            {
+                return self.operation(Operation::Extract {
+                    paths: archived.into_boxed_slice(),
+                    to: destination,
+                    password: None,
+                    open: true,
+                });
+            }
+            return Task::none();
         }
 
         'outer: for (mime, paths) in groups {
@@ -1324,10 +1340,15 @@ impl App {
     ) -> Task<Message> {
         let mut commands = Vec::with_capacity(4 * completed.len());
         let mut op_sel = OperationSelection::default();
+        let mut open_path = None;
         for (id, op_sel_pending) in completed {
+            let first_selected = op_sel_pending.selected.first().cloned();
             op_sel.ignored.extend(op_sel_pending.ignored);
             op_sel.selected.extend(op_sel_pending.selected);
             if let Some((op, _)) = self.pending_operations.remove(&id) {
+                if open_path.is_none() && matches!(op, Operation::Extract { open: true, .. }) {
+                    open_path = first_selected;
+                }
                 // Show toast for some operations
                 if let Some(description) = op.toast() {
                     if let Operation::Delete { ref paths } = op {
@@ -1388,6 +1409,9 @@ impl App {
         commands.push(self.update_notification());
         // Rescan and select based on operation
         commands.push(self.rescan_operation_selection(op_sel));
+        if let Some(path) = open_path {
+            commands.push(self.open_tab(Location::Path(path), true, None));
+        }
 
         Task::batch(commands)
     }
@@ -3124,10 +3148,13 @@ impl Application for App {
                         DialogPage::ExtractPassword { id, password } => {
                             let (operation, _, _err) = self.failed_operations.get(&id).unwrap();
                             let new_op = match &operation {
-                                Operation::Extract { to, paths, .. } => Operation::Extract {
+                                Operation::Extract {
+                                    to, paths, open, ..
+                                } => Operation::Extract {
                                     to: to.clone(),
                                     paths: paths.clone(),
                                     password: Some(password),
+                                    open: *open,
                                 },
                                 _ => unreachable!(),
                             };
@@ -3289,6 +3316,7 @@ impl Application for App {
                         paths,
                         to: destination,
                         password: None,
+                        open: false,
                     });
                 }
             }
@@ -3315,6 +3343,7 @@ impl Application for App {
                                 paths: archive_paths,
                                 to: selected_paths[0].clone(),
                                 password: None,
+                                open: false,
                             });
                         }
                     }
